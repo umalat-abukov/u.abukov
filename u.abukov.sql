@@ -1,69 +1,146 @@
---
--- PostgreSQL database dump
---
+-- Бронирование номеров гостиницы. PostgreSQL 17, UTF-8.
+-- Самостоятельный SQL-дамп: создание базы, схема и учебные данные.
+-- Собран из db/schema.sql и db/seed.sql командой make dump.
+-- Запуск: psql -X -v ON_ERROR_STOP=1 -d postgres -f u.abukov.sql
 
-\restrict wOWaBIUMfKPD5x1FAdteRvjXn16icv6bojwFKh0ct6KMMNcWv0IdDRIUOckgGXN
-
--- Dumped from database version 17.12 (Homebrew)
--- Dumped by pg_dump version 17.12 (Homebrew)
-
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
-SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
-
+\set ON_ERROR_STOP on
+\encoding UTF8
 DROP DATABASE IF EXISTS "u.abukov";
---
--- Name: u.abukov; Type: DATABASE; Schema: -; Owner: -
---
-
-CREATE DATABASE "u.abukov" WITH TEMPLATE = template0 ENCODING = 'UTF8' LOCALE_PROVIDER = libc LOCALE = 'C';
-
-
-\unrestrict wOWaBIUMfKPD5x1FAdteRvjXn16icv6bojwFKh0ct6KMMNcWv0IdDRIUOckgGXN
+CREATE DATABASE "u.abukov" ENCODING 'UTF8' TEMPLATE template0;
 \connect "u.abukov"
-\restrict wOWaBIUMfKPD5x1FAdteRvjXn16icv6bojwFKh0ct6KMMNcWv0IdDRIUOckgGXN
 
-SET statement_timeout = 0;
-SET lock_timeout = 0;
-SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
-SET client_encoding = 'UTF8';
+SET search_path = public;
 SET standard_conforming_strings = on;
-SELECT pg_catalog.set_config('search_path', '', false);
-SET check_function_bodies = false;
-SET xmloption = content;
-SET client_min_messages = warning;
-SET row_security = off;
+SET TIME ZONE 'Europe/Moscow';
 
---
--- Name: btree_gist; Type: EXTENSION; Schema: -; Owner: -
---
+BEGIN;
 
-CREATE EXTENSION IF NOT EXISTS btree_gist WITH SCHEMA public;
+-- Структура базы
+-- Схема базы данных гостиницы, PostgreSQL 17.
+create extension if not exists btree_gist;
 
+create table guest (
+    guest_id       bigint generated always as identity,
+    full_name      text not null,
+    email          text not null,
+    phone          text not null,
+    registered_on  date not null,
+    guest_type     text not null,
+    company_name   text,
+    constraint pk_guest primary key (guest_id),
+    constraint uq_guest_email unique (email),
+    constraint ck_guest_full_name check (char_length(full_name) between 3 and 80),
+    constraint ck_guest_email check (email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'),
+    constraint ck_guest_phone check (phone ~ '^[0-9+(). -]+$' and char_length(phone) between 10 and 20),
+    constraint ck_guest_type check (guest_type in ('individual', 'corporate', 'loyalty')),
+    constraint ck_guest_company check (company_name is null or char_length(company_name) between 2 and 80),
+    constraint ck_guest_registered check (registered_on between date '2020-01-01' and date '2026-12-31')
+);
 
---
--- Name: EXTENSION btree_gist; Type: COMMENT; Schema: -; Owner: -
---
+create table room_type (
+    room_type_id    bigint generated always as identity,
+    type_code       text not null,
+    name            text not null,
+    description     text not null,
+    max_occupancy   smallint not null,
+    nightly_rate    numeric(12, 2) not null,
+    breakfast_included boolean not null,
+    constraint pk_room_type primary key (room_type_id),
+    constraint uq_room_type_code unique (type_code),
+    constraint ck_room_type_code check (type_code ~ '^[a-z][a-z0-9_]{1,19}$'),
+    constraint ck_room_type_name check (char_length(name) between 2 and 40),
+    constraint ck_room_type_description check (char_length(description) between 5 and 200),
+    constraint ck_room_type_occupancy check (max_occupancy between 1 and 12),
+    constraint ck_room_type_rate check (nightly_rate between 0 and 100000)
+);
 
-COMMENT ON EXTENSION btree_gist IS 'support for indexing common datatypes in GiST';
+create table room (
+    room_id       bigint generated always as identity,
+    room_type_id  bigint not null,
+    room_code     text not null,
+    floor_no      smallint not null,
+    is_available  boolean not null,
+    view_name     text,
+    constraint pk_room primary key (room_id),
+    constraint uq_room_code unique (room_code),
+    constraint ck_room_code check (room_code ~ '^[1-9][0-9]{1,3}$'),
+    constraint ck_room_floor check (floor_no between 1 and 20),
+    constraint ck_room_view check (view_name is null or char_length(view_name) between 2 and 40),
+    constraint fk_room_room_type foreign key (room_type_id) references room_type (room_type_id)
+        on delete restrict on update cascade
+);
 
+create table booking (
+    booking_id   bigint generated always as identity,
+    guest_id     bigint not null,
+    room_id      bigint not null,
+    stay         daterange not null,
+    guest_count  smallint not null,
+    status       text not null,
+    purpose      text not null,
+    created_at   timestamptz not null,
+    cancelled_at timestamptz,
+    constraint pk_booking primary key (booking_id),
+    constraint ck_booking_stay check (not isempty(stay) and lower_inc(stay) and not upper_inc(stay)
+        and not lower_inf(stay) and not upper_inf(stay)
+        and isfinite(lower(stay)) and isfinite(upper(stay))),
+    constraint ck_booking_guest_count check (guest_count between 1 and 12),
+    constraint ck_booking_status check (status in ('confirmed', 'checked_in', 'completed', 'cancelled')),
+    constraint ck_booking_purpose check (char_length(purpose) between 3 and 200),
+    constraint ck_booking_created check (created_at < lower(stay)::timestamp at time zone 'Europe/Moscow'),
+    constraint ck_booking_cancelled check ((status = 'cancelled') = (cancelled_at is not null)),
+    constraint ck_booking_cancel_order check (cancelled_at is null or cancelled_at >= created_at),
+    constraint fk_booking_guest foreign key (guest_id) references guest (guest_id)
+        on delete restrict on update cascade,
+    constraint fk_booking_room foreign key (room_id) references room (room_id)
+        on delete restrict on update cascade,
+    constraint ex_booking_no_overlap exclude using gist (room_id with =, stay with &&)
+        where (status <> 'cancelled')
+);
 
---
--- Name: validate_booking_room(); Type: FUNCTION; Schema: public; Owner: -
---
+create table amenity (
+    amenity_id  bigint generated always as identity,
+    code        text not null,
+    name        text not null,
+    description text not null,
+    constraint pk_amenity primary key (amenity_id),
+    constraint uq_amenity_code unique (code),
+    constraint ck_amenity_code check (code ~ '^[a-z][a-z0-9_]{1,19}$'),
+    constraint ck_amenity_name check (char_length(name) between 2 and 40),
+    constraint ck_amenity_description check (char_length(description) between 5 and 120)
+);
 
-CREATE FUNCTION public.validate_booking_room() RETURNS trigger
-    LANGUAGE plpgsql
-    AS $$
+create table room_amenity (
+    room_amenity_id bigint generated always as identity,
+    room_id         bigint not null,
+    amenity_id      bigint not null,
+    quantity        smallint not null,
+    constraint pk_room_amenity primary key (room_amenity_id),
+    constraint uq_room_amenity_pair unique (room_id, amenity_id),
+    constraint ck_room_amenity_quantity check (quantity between 1 and 20),
+    constraint fk_room_amenity_room foreign key (room_id) references room (room_id)
+        on delete cascade on update cascade,
+    constraint fk_room_amenity_amenity foreign key (amenity_id) references amenity (amenity_id)
+        on delete restrict on update cascade
+);
+
+-- uq_room_amenity_pair покрывает FK room_id своим ведущим столбцом.
+create index ix_room_room_type_id on room (room_type_id);
+create index ix_booking_guest_id on booking (guest_id);
+create index ix_booking_room_id on booking (room_id);
+create index ix_booking_completed_stay on booking using gist (stay) where status = 'completed';
+create index ix_booking_room_checkin
+    on booking (room_id, lower(stay), booking_id)
+    where status in ('confirmed', 'checked_in');
+create index ix_room_amenity_amenity_id on room_amenity (amenity_id);
+create index ix_room_available_floor on room (floor_no, room_code) where is_available;
+create index ix_guest_type_registered on guest (guest_type, registered_on desc, guest_id);
+
+-- Ограничения вместимости номера и статуса доступности зависят от двух таблиц;
+-- CHECK не может безопасно обращаться к другой таблице, поэтому проверяем их триггером.
+create function validate_booking_room() returns trigger
+language plpgsql
+as $$
 declare
     room_is_available boolean;
     room_capacity smallint;
@@ -87,620 +164,137 @@ begin
 end;
 $$;
 
-
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
---
--- Name: amenity; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.amenity (
-    amenity_id bigint NOT NULL,
-    code text NOT NULL,
-    name text NOT NULL,
-    description text NOT NULL,
-    CONSTRAINT ck_amenity_code CHECK ((code ~ '^[a-z][a-z0-9_]{1,19}$'::text)),
-    CONSTRAINT ck_amenity_description CHECK (((char_length(description) >= 5) AND (char_length(description) <= 120))),
-    CONSTRAINT ck_amenity_name CHECK (((char_length(name) >= 2) AND (char_length(name) <= 40)))
-);
-
-
---
--- Name: amenity_amenity_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.amenity ALTER COLUMN amenity_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.amenity_amenity_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: booking; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.booking (
-    booking_id bigint NOT NULL,
-    guest_id bigint NOT NULL,
-    room_id bigint NOT NULL,
-    stay daterange NOT NULL,
-    guest_count smallint NOT NULL,
-    status text NOT NULL,
-    purpose text NOT NULL,
-    created_at timestamp with time zone NOT NULL,
-    cancelled_at timestamp with time zone,
-    CONSTRAINT ck_booking_cancel_order CHECK (((cancelled_at IS NULL) OR (cancelled_at >= created_at))),
-    CONSTRAINT ck_booking_cancelled CHECK (((status = 'cancelled'::text) = (cancelled_at IS NOT NULL))),
-    CONSTRAINT ck_booking_created CHECK ((created_at < ((lower(stay))::timestamp without time zone AT TIME ZONE 'Europe/Moscow'::text))),
-    CONSTRAINT ck_booking_guest_count CHECK (((guest_count >= 1) AND (guest_count <= 12))),
-    CONSTRAINT ck_booking_purpose CHECK (((char_length(purpose) >= 3) AND (char_length(purpose) <= 200))),
-    CONSTRAINT ck_booking_status CHECK ((status = ANY (ARRAY['confirmed'::text, 'checked_in'::text, 'completed'::text, 'cancelled'::text]))),
-    CONSTRAINT ck_booking_stay CHECK (((NOT isempty(stay)) AND lower_inc(stay) AND (NOT upper_inc(stay)) AND (NOT lower_inf(stay)) AND (NOT upper_inf(stay)) AND isfinite(lower(stay)) AND isfinite(upper(stay))))
-);
-
-
---
--- Name: booking_booking_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.booking ALTER COLUMN booking_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.booking_booking_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: guest; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.guest (
-    guest_id bigint NOT NULL,
-    full_name text NOT NULL,
-    email text NOT NULL,
-    phone text NOT NULL,
-    registered_on date NOT NULL,
-    guest_type text NOT NULL,
-    company_name text,
-    CONSTRAINT ck_guest_company CHECK (((company_name IS NULL) OR ((char_length(company_name) >= 2) AND (char_length(company_name) <= 80)))),
-    CONSTRAINT ck_guest_email CHECK ((email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'::text)),
-    CONSTRAINT ck_guest_full_name CHECK (((char_length(full_name) >= 3) AND (char_length(full_name) <= 80))),
-    CONSTRAINT ck_guest_phone CHECK (((phone ~ '^[0-9+(). -]+$'::text) AND ((char_length(phone) >= 10) AND (char_length(phone) <= 20)))),
-    CONSTRAINT ck_guest_registered CHECK (((registered_on >= '2020-01-01'::date) AND (registered_on <= '2026-12-31'::date))),
-    CONSTRAINT ck_guest_type CHECK ((guest_type = ANY (ARRAY['individual'::text, 'corporate'::text, 'loyalty'::text])))
-);
-
-
---
--- Name: guest_guest_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.guest ALTER COLUMN guest_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.guest_guest_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: room; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.room (
-    room_id bigint NOT NULL,
-    room_type_id bigint NOT NULL,
-    room_code text NOT NULL,
-    floor_no smallint NOT NULL,
-    is_available boolean NOT NULL,
-    view_name text,
-    CONSTRAINT ck_room_code CHECK ((room_code ~ '^[1-9][0-9]{1,3}$'::text)),
-    CONSTRAINT ck_room_floor CHECK (((floor_no >= 1) AND (floor_no <= 20))),
-    CONSTRAINT ck_room_view CHECK (((view_name IS NULL) OR ((char_length(view_name) >= 2) AND (char_length(view_name) <= 40))))
-);
-
-
---
--- Name: room_amenity; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.room_amenity (
-    room_amenity_id bigint NOT NULL,
-    room_id bigint NOT NULL,
-    amenity_id bigint NOT NULL,
-    quantity smallint NOT NULL,
-    CONSTRAINT ck_room_amenity_quantity CHECK (((quantity >= 1) AND (quantity <= 20)))
-);
-
-
---
--- Name: room_amenity_room_amenity_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.room_amenity ALTER COLUMN room_amenity_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.room_amenity_room_amenity_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: room_room_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.room ALTER COLUMN room_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.room_room_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Name: room_type; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.room_type (
-    room_type_id bigint NOT NULL,
-    type_code text NOT NULL,
-    name text NOT NULL,
-    description text NOT NULL,
-    max_occupancy smallint NOT NULL,
-    nightly_rate numeric(12,2) NOT NULL,
-    breakfast_included boolean NOT NULL,
-    CONSTRAINT ck_room_type_code CHECK ((type_code ~ '^[a-z][a-z0-9_]{1,19}$'::text)),
-    CONSTRAINT ck_room_type_description CHECK (((char_length(description) >= 5) AND (char_length(description) <= 200))),
-    CONSTRAINT ck_room_type_name CHECK (((char_length(name) >= 2) AND (char_length(name) <= 40))),
-    CONSTRAINT ck_room_type_occupancy CHECK (((max_occupancy >= 1) AND (max_occupancy <= 12))),
-    CONSTRAINT ck_room_type_rate CHECK (((nightly_rate >= (0)::numeric) AND (nightly_rate <= (100000)::numeric)))
-);
-
-
---
--- Name: room_type_room_type_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-ALTER TABLE public.room_type ALTER COLUMN room_type_id ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.room_type_room_type_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1
-);
-
-
---
--- Data for Name: amenity; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.amenity (amenity_id, code, name, description) FROM stdin;
-1	wifi	Wi-Fi	Беспроводной доступ в интернет
-2	breakfast	Доставка завтрака	Возможность доставки завтрака в номер, независимо от включения в тариф
-3	minibar	Мини-бар	Холодильник с напитками и закусками
-4	balcony	Балкон	Индивидуальный балкон или лоджия
-5	workspace	Рабочее место	Стол и эргономичное кресло
-6	bathtub	Ванна	Полноразмерная ванна в ванной комнате
-7	view_city	Вид на город	Окна номера выходят на город
-8	air_conditioning	Кондиционер	Индивидуальная система климат-контроля
-9	accessible_bathroom	Доступная ванная	Оборудование для безбарьерного доступа
-\.
-
-
---
--- Data for Name: booking; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.booking (booking_id, guest_id, room_id, stay, guest_count, status, purpose, created_at, cancelled_at) FROM stdin;
-1	3	2	[2025-11-05,2025-11-08)	1	completed	Выходные в гостинице	2025-10-26 00:00:00+03	\N
-2	4	3	[2025-11-19,2025-11-22)	2	cancelled	Перенос поездки	2025-11-09 00:00:00+03	2025-11-17 00:00:00+03
-3	2	3	[2025-11-08,2025-11-10)	1	completed	Деловая поездка	2025-10-29 00:00:00+03	\N
-4	1	3	[2025-11-04,2025-11-07)	2	completed	Отдых в городе	2025-10-25 00:00:00+03	\N
-5	1	3	[2025-11-18,2025-11-21)	2	completed	Поездка на конференцию	2025-11-08 00:00:00+03	\N
-6	2	4	[2025-11-12,2025-11-14)	1	completed	Командировка	2025-11-02 00:00:00+03	\N
-7	8	5	[2025-11-13,2025-11-16)	2	completed	Семейный визит	2025-11-03 00:00:00+03	\N
-8	5	5	[2025-12-02,2025-12-05)	1	confirmed	Тур выходного дня	2025-11-22 00:00:00+03	\N
-9	4	6	[2025-12-10,2025-12-12)	2	confirmed	Отдых в городе	2025-11-30 00:00:00+03	\N
-10	3	7	[2025-12-09,2025-12-12)	2	confirmed	Каникулы	2025-11-29 00:00:00+03	\N
-11	9	8	[2025-11-25,2025-11-28)	3	completed	Отдых	2025-11-15 00:00:00+03	\N
-12	7	8	[2025-11-06,2025-11-09)	2	completed	Отпуск	2025-10-27 00:00:00+03	\N
-13	1	8	[2025-12-20,2025-12-23)	2	confirmed	Зимний отдых	2025-12-10 00:00:00+03	\N
-14	11	9	[2025-11-21,2025-11-24)	3	completed	Визит к родственникам	2025-11-11 00:00:00+03	\N
-15	10	10	[2025-11-07,2025-11-11)	4	completed	Семейная поездка	2025-10-28 00:00:00+03	\N
-16	9	10	[2025-12-27,2025-12-31)	4	confirmed	Семейные каникулы	2025-12-17 00:00:00+03	\N
-17	7	11	[2025-12-11,2025-12-13)	2	confirmed	Короткий отдых	2025-12-01 00:00:00+03	\N
-18	13	12	[2025-12-03,2025-12-06)	1	confirmed	Деловая встреча	2025-11-23 00:00:00+03	\N
-19	2	12	[2025-12-21,2025-12-24)	1	confirmed	Рабочая поездка	2025-12-11 00:00:00+03	\N
-20	14	14	[2025-11-19,2025-11-21)	2	completed	Длительная поездка	2025-11-09 00:00:00+03	\N
-21	6	15	[2025-11-20,2025-11-23)	2	completed	Отдых после работы	2025-11-10 00:00:00+03	\N
-22	11	16	[2025-12-26,2025-12-29)	2	confirmed	Новогодние каникулы	2025-12-16 00:00:00+03	\N
-23	6	16	[2025-11-05,2025-11-08)	2	completed	Юбилей	2025-10-26 00:00:00+03	\N
-24	13	17	[2026-01-05,2026-01-08)	12	confirmed	Праздничная поездка группы	2025-12-26 00:00:00+03	\N
-25	8	17	[2025-12-12,2025-12-15)	4	confirmed	Семейный праздник	2025-12-02 00:00:00+03	\N
-26	12	18	[2025-11-14,2025-11-16)	1	completed	Доступное размещение	2025-11-04 00:00:00+03	\N
-\.
-
-
---
--- Data for Name: guest; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.guest (guest_id, full_name, email, phone, registered_on, guest_type, company_name) FROM stdin;
-1	Anna Sokolova	anna.sokolova@example.com	+79001000001	2024-02-01	loyalty	\N
-2	Boris Lebedev	boris.lebedev@example.com	+79001000002	2024-03-15	corporate	Northline LLC
-3	Vera Orlova	vera.orlova@example.com	+79001000003	2024-05-20	individual	\N
-4	Gleb Morozov	gleb.morozov@example.com	+79001000004	2024-06-01	loyalty	Morozov Studio
-5	Daria Kim	daria.kim@example.com	+79001000005	2024-07-11	individual	\N
-6	Egor Pavlov	egor.pavlov@example.com	+79001000006	2024-08-02	corporate	Pavlov Audit
-7	Zhanna Volkova	zhanna.volkova@example.com	+79001000007	2024-09-09	loyalty	\N
-8	Ilya Semenov	ilya.semenov@example.com	+79001000008	2024-10-01	individual	Semenov Design
-9	Kira Belova	kira.belova@example.com	+79001000009	2025-01-14	loyalty	\N
-10	Leonid Fomin	leonid.fomin@example.com	+79001000010	2025-02-28	corporate	Fomin Logistics
-11	Marina Yudina	marina.yudina@example.com	+79001000011	2025-04-03	individual	\N
-12	Nikita Egorov	nikita.egorov@example.com	+79001000012	2025-05-19	individual	\N
-13	Olga Chernova	olga.chernova@example.com	+79001000013	2025-08-22	loyalty	Chernova Partners
-14	Pavel Sidorov	pavel.sidorov@example.com	+79001000014	2025-09-30	corporate	Sidorov Media
-15	Rita Antonova	rita.antonova@example.com	9001000015	2025-11-05	individual	\N
-16	Semen Kruglov	semen.kruglov@example.com	+7-900-100-00-16	2026-12-31	loyalty	\N
-\.
-
-
---
--- Data for Name: room; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.room (room_id, room_type_id, room_code, floor_no, is_available, view_name) FROM stdin;
-1	1	204	2	f	Внутренний двор
-2	1	102	1	t	\N
-3	1	101	1	t	Внутренний двор
-4	2	201	2	t	\N
-5	2	103	1	t	Сад
-6	3	304	3	t	Парк
-7	3	203	2	t	Сад
-8	3	202	2	t	Город
-9	4	302	3	t	\N
-10	4	301	3	t	Город
-11	5	401	4	t	Набережная
-12	5	303	3	t	Набережная
-13	6	403	4	f	\N
-14	6	402	4	t	Город
-15	7	502	5	t	Город
-16	7	501	5	t	Панорама
-17	8	601	6	t	Панорама
-18	9	104	1	t	\N
-\.
-
-
---
--- Data for Name: room_amenity; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.room_amenity (room_amenity_id, room_id, amenity_id, quantity) FROM stdin;
-1	1	1	1
-2	2	3	1
-3	2	1	1
-4	3	8	1
-5	3	5	1
-6	3	1	1
-7	4	3	1
-8	4	1	1
-9	5	4	1
-10	5	1	1
-11	6	7	1
-12	6	1	1
-13	7	4	1
-14	7	2	1
-15	7	1	1
-16	8	6	1
-17	8	5	1
-18	8	2	1
-19	8	1	1
-20	9	4	1
-21	9	1	1
-22	10	3	1
-23	10	2	1
-24	10	1	1
-25	11	5	1
-26	11	1	1
-27	12	8	1
-28	12	5	1
-29	12	1	1
-30	13	5	1
-31	13	1	1
-32	14	4	1
-33	14	3	1
-34	14	1	1
-35	15	4	1
-36	15	1	1
-37	16	6	1
-38	16	2	1
-39	16	1	1
-40	17	6	1
-41	17	3	1
-42	17	2	1
-43	17	1	1
-44	18	9	1
-45	18	1	1
-\.
-
-
---
--- Data for Name: room_type; Type: TABLE DATA; Schema: public; Owner: -
---
-
-COPY public.room_type (room_type_id, type_code, name, description, max_occupancy, nightly_rate, breakfast_included) FROM stdin;
-1	standard	Стандарт	Комфортный номер с одной двуспальной кроватью	2	6500.00	f
-2	twin	Твин	Номер с двумя отдельными кроватями	2	7000.00	f
-3	comfort	Комфорт	Просторный номер с зоной отдыха	3	8900.00	t
-4	family	Семейный	Семейный номер с дополнительными спальными местами	4	12500.00	t
-5	business	Бизнес	Номер для деловых поездок с рабочей зоной	2	11000.00	t
-6	studio	Студия	Номер с кухонной зоной для длительного проживания	3	14500.00	f
-7	suite	Люкс	Просторный номер повышенной комфортности	4	24000.00	t
-8	presidential	Президентский	Групповые апартаменты с гостиной и панорамным видом	12	65000.00	t
-9	accessible	Доступный	Номер с адаптированной безбарьерной средой	2	7800.00	t
-\.
-
-
---
--- Name: amenity_amenity_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.amenity_amenity_id_seq', 9, true);
-
-
---
--- Name: booking_booking_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.booking_booking_id_seq', 26, true);
-
-
---
--- Name: guest_guest_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.guest_guest_id_seq', 16, true);
-
-
---
--- Name: room_amenity_room_amenity_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.room_amenity_room_amenity_id_seq', 45, true);
-
-
---
--- Name: room_room_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.room_room_id_seq', 18, true);
-
-
---
--- Name: room_type_room_type_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
---
-
-SELECT pg_catalog.setval('public.room_type_room_type_id_seq', 9, true);
-
-
---
--- Name: booking ex_booking_no_overlap; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.booking
-    ADD CONSTRAINT ex_booking_no_overlap EXCLUDE USING gist (room_id WITH =, stay WITH &&) WHERE ((status <> 'cancelled'::text));
-
-
---
--- Name: amenity pk_amenity; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.amenity
-    ADD CONSTRAINT pk_amenity PRIMARY KEY (amenity_id);
-
-
---
--- Name: booking pk_booking; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.booking
-    ADD CONSTRAINT pk_booking PRIMARY KEY (booking_id);
-
-
---
--- Name: guest pk_guest; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.guest
-    ADD CONSTRAINT pk_guest PRIMARY KEY (guest_id);
-
-
---
--- Name: room pk_room; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room
-    ADD CONSTRAINT pk_room PRIMARY KEY (room_id);
-
-
---
--- Name: room_amenity pk_room_amenity; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_amenity
-    ADD CONSTRAINT pk_room_amenity PRIMARY KEY (room_amenity_id);
-
-
---
--- Name: room_type pk_room_type; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_type
-    ADD CONSTRAINT pk_room_type PRIMARY KEY (room_type_id);
-
-
---
--- Name: amenity uq_amenity_code; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.amenity
-    ADD CONSTRAINT uq_amenity_code UNIQUE (code);
-
-
---
--- Name: guest uq_guest_email; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.guest
-    ADD CONSTRAINT uq_guest_email UNIQUE (email);
-
-
---
--- Name: room_amenity uq_room_amenity_pair; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_amenity
-    ADD CONSTRAINT uq_room_amenity_pair UNIQUE (room_id, amenity_id);
-
-
---
--- Name: room uq_room_code; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room
-    ADD CONSTRAINT uq_room_code UNIQUE (room_code);
-
-
---
--- Name: room_type uq_room_type_code; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_type
-    ADD CONSTRAINT uq_room_type_code UNIQUE (type_code);
-
-
---
--- Name: ix_booking_completed_stay; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_booking_completed_stay ON public.booking USING gist (stay) WHERE (status = 'completed'::text);
-
-
---
--- Name: ix_booking_guest_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_booking_guest_id ON public.booking USING btree (guest_id);
-
-
---
--- Name: ix_booking_room_checkin; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_booking_room_checkin ON public.booking USING btree (room_id, lower(stay), booking_id) WHERE (status = ANY (ARRAY['confirmed'::text, 'checked_in'::text]));
-
-
---
--- Name: ix_booking_room_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_booking_room_id ON public.booking USING btree (room_id);
-
-
---
--- Name: ix_guest_type_registered; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_guest_type_registered ON public.guest USING btree (guest_type, registered_on DESC, guest_id);
-
-
---
--- Name: ix_room_amenity_amenity_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_room_amenity_amenity_id ON public.room_amenity USING btree (amenity_id);
-
-
---
--- Name: ix_room_available_floor; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_room_available_floor ON public.room USING btree (floor_no, room_code) WHERE is_available;
-
-
---
--- Name: ix_room_room_type_id; Type: INDEX; Schema: public; Owner: -
---
-
-CREATE INDEX ix_room_room_type_id ON public.room USING btree (room_type_id);
-
-
---
--- Name: booking tr_booking_validate_room; Type: TRIGGER; Schema: public; Owner: -
---
-
-CREATE TRIGGER tr_booking_validate_room BEFORE INSERT OR UPDATE OF room_id, guest_count, status ON public.booking FOR EACH ROW EXECUTE FUNCTION public.validate_booking_room();
-
-
---
--- Name: booking fk_booking_guest; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.booking
-    ADD CONSTRAINT fk_booking_guest FOREIGN KEY (guest_id) REFERENCES public.guest(guest_id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: booking fk_booking_room; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.booking
-    ADD CONSTRAINT fk_booking_room FOREIGN KEY (room_id) REFERENCES public.room(room_id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: room_amenity fk_room_amenity_amenity; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_amenity
-    ADD CONSTRAINT fk_room_amenity_amenity FOREIGN KEY (amenity_id) REFERENCES public.amenity(amenity_id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- Name: room_amenity fk_room_amenity_room; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room_amenity
-    ADD CONSTRAINT fk_room_amenity_room FOREIGN KEY (room_id) REFERENCES public.room(room_id) ON UPDATE CASCADE ON DELETE CASCADE;
-
-
---
--- Name: room fk_room_room_type; Type: FK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.room
-    ADD CONSTRAINT fk_room_room_type FOREIGN KEY (room_type_id) REFERENCES public.room_type(room_type_id) ON UPDATE CASCADE ON DELETE RESTRICT;
-
-
---
--- PostgreSQL database dump complete
---
-
-\unrestrict wOWaBIUMfKPD5x1FAdteRvjXn16icv6bojwFKh0ct6KMMNcWv0IdDRIUOckgGXN
-
+create trigger tr_booking_validate_room
+before insert or update of room_id, guest_count, status on booking
+for each row execute function validate_booking_room();
+
+-- Учебные данные
+-- Демонстрационные данные гостиницы. Латиница используется в идентификаторах,
+-- русские имена и описания разрешены: база создаётся в UTF-8.
+insert into guest (full_name, email, phone, registered_on, guest_type, company_name) values
+    ('Anna Sokolova', 'anna.sokolova@example.com', '+79001000001', date '2024-02-01', 'loyalty', null),
+    ('Boris Lebedev', 'boris.lebedev@example.com', '+79001000002', date '2024-03-15', 'corporate', 'Northline LLC'),
+    ('Vera Orlova', 'vera.orlova@example.com', '+79001000003', date '2024-05-20', 'individual', null),
+    ('Gleb Morozov', 'gleb.morozov@example.com', '+79001000004', date '2024-06-01', 'loyalty', 'Morozov Studio'),
+    ('Daria Kim', 'daria.kim@example.com', '+79001000005', date '2024-07-11', 'individual', null),
+    ('Egor Pavlov', 'egor.pavlov@example.com', '+79001000006', date '2024-08-02', 'corporate', 'Pavlov Audit'),
+    ('Zhanna Volkova', 'zhanna.volkova@example.com', '+79001000007', date '2024-09-09', 'loyalty', null),
+    ('Ilya Semenov', 'ilya.semenov@example.com', '+79001000008', date '2024-10-01', 'individual', 'Semenov Design'),
+    ('Kira Belova', 'kira.belova@example.com', '+79001000009', date '2025-01-14', 'loyalty', null),
+    ('Leonid Fomin', 'leonid.fomin@example.com', '+79001000010', date '2025-02-28', 'corporate', 'Fomin Logistics'),
+    ('Marina Yudina', 'marina.yudina@example.com', '+79001000011', date '2025-04-03', 'individual', null),
+    ('Nikita Egorov', 'nikita.egorov@example.com', '+79001000012', date '2025-05-19', 'individual', null),
+    ('Olga Chernova', 'olga.chernova@example.com', '+79001000013', date '2025-08-22', 'loyalty', 'Chernova Partners'),
+    ('Pavel Sidorov', 'pavel.sidorov@example.com', '+79001000014', date '2025-09-30', 'corporate', 'Sidorov Media'),
+    ('Rita Antonova', 'rita.antonova@example.com', '9001000015', date '2025-11-05', 'individual', null),
+    ('Semen Kruglov', 'semen.kruglov@example.com', '+7-900-100-00-16', date '2026-12-31', 'loyalty', null);
+
+insert into room_type (type_code, name, description, max_occupancy, nightly_rate, breakfast_included) values
+    ('standard', 'Стандарт', 'Комфортный номер с одной двуспальной кроватью', 2, 6500.00, false),
+    ('twin', 'Твин', 'Номер с двумя отдельными кроватями', 2, 7000.00, false),
+    ('comfort', 'Комфорт', 'Просторный номер с зоной отдыха', 3, 8900.00, true),
+    ('family', 'Семейный', 'Семейный номер с дополнительными спальными местами', 4, 12500.00, true),
+    ('business', 'Бизнес', 'Номер для деловых поездок с рабочей зоной', 2, 11000.00, true),
+    ('studio', 'Студия', 'Номер с кухонной зоной для длительного проживания', 3, 14500.00, false),
+    ('suite', 'Люкс', 'Просторный номер повышенной комфортности', 4, 24000.00, true),
+    ('presidential', 'Президентский', 'Групповые апартаменты с гостиной и панорамным видом', 12, 65000.00, true),
+    ('accessible', 'Доступный', 'Номер с адаптированной безбарьерной средой', 2, 7800.00, true);
+
+insert into room (room_type_id, room_code, floor_no, is_available, view_name)
+select rt.room_type_id, v.room_code, v.floor_no, v.is_available, v.view_name
+from (values
+    ('standard', '101', 1, true, 'Внутренний двор'),
+    ('standard', '102', 1, true, null),
+    ('twin', '103', 1, true, 'Сад'),
+    ('twin', '201', 2, true, null),
+    ('comfort', '202', 2, true, 'Город'),
+    ('comfort', '203', 2, true, 'Сад'),
+    ('family', '301', 3, true, 'Город'),
+    ('family', '302', 3, true, null),
+    ('business', '303', 3, true, 'Набережная'),
+    ('business', '401', 4, true, 'Набережная'),
+    ('studio', '402', 4, true, 'Город'),
+    ('studio', '403', 4, false, null),
+    ('suite', '501', 5, true, 'Панорама'),
+    ('suite', '502', 5, true, 'Город'),
+    ('presidential', '601', 6, true, 'Панорама'),
+    ('accessible', '104', 1, true, null),
+    ('standard', '204', 2, false, 'Внутренний двор'),
+    ('comfort', '304', 3, true, 'Парк')
+) as v(type_code, room_code, floor_no, is_available, view_name)
+join room_type as rt using (type_code);
+
+insert into amenity (code, name, description) values
+    ('wifi', 'Wi-Fi', 'Беспроводной доступ в интернет'),
+    ('breakfast', 'Доставка завтрака', 'Возможность доставки завтрака в номер, независимо от включения в тариф'),
+    ('minibar', 'Мини-бар', 'Холодильник с напитками и закусками'),
+    ('balcony', 'Балкон', 'Индивидуальный балкон или лоджия'),
+    ('workspace', 'Рабочее место', 'Стол и эргономичное кресло'),
+    ('bathtub', 'Ванна', 'Полноразмерная ванна в ванной комнате'),
+    ('view_city', 'Вид на город', 'Окна номера выходят на город'),
+    ('air_conditioning', 'Кондиционер', 'Индивидуальная система климат-контроля'),
+    ('accessible_bathroom', 'Доступная ванная', 'Оборудование для безбарьерного доступа');
+
+insert into room_amenity (room_id, amenity_id, quantity)
+select r.room_id, a.amenity_id, v.quantity
+from (values
+    ('101', 'wifi', 1), ('101', 'workspace', 1), ('101', 'air_conditioning', 1),
+    ('102', 'wifi', 1), ('102', 'minibar', 1),
+    ('103', 'wifi', 1), ('103', 'balcony', 1),
+    ('201', 'wifi', 1), ('201', 'minibar', 1),
+    ('202', 'wifi', 1), ('202', 'breakfast', 1), ('202', 'workspace', 1), ('202', 'bathtub', 1),
+    ('203', 'wifi', 1), ('203', 'balcony', 1), ('203', 'breakfast', 1),
+    ('301', 'wifi', 1), ('301', 'breakfast', 1), ('301', 'minibar', 1),
+    ('302', 'wifi', 1), ('302', 'balcony', 1),
+    ('303', 'wifi', 1), ('303', 'workspace', 1), ('303', 'air_conditioning', 1),
+    ('401', 'wifi', 1), ('401', 'workspace', 1),
+    ('402', 'wifi', 1), ('402', 'minibar', 1), ('402', 'balcony', 1),
+    ('403', 'wifi', 1), ('403', 'workspace', 1),
+    ('501', 'wifi', 1), ('501', 'breakfast', 1), ('501', 'bathtub', 1),
+    ('502', 'wifi', 1), ('502', 'balcony', 1),
+    ('601', 'wifi', 1), ('601', 'breakfast', 1), ('601', 'minibar', 1), ('601', 'bathtub', 1),
+    ('104', 'wifi', 1), ('104', 'accessible_bathroom', 1),
+    ('204', 'wifi', 1), ('304', 'wifi', 1), ('304', 'view_city', 1)
+) as v(room_code, amenity_code, quantity)
+join room as r using (room_code)
+join amenity as a on a.code = v.amenity_code;
+
+-- Периоды указаны включительно по дате заезда и исключительно по дате выезда.
+-- Отменённое бронирование номера 101 пересекается с активным, но не занимает номер.
+insert into booking (guest_id, room_id, stay, guest_count, status, purpose, created_at, cancelled_at)
+select g.guest_id, r.room_id, daterange(v.check_in, v.check_out, '[)'), v.guest_count,
+       v.status, v.purpose,
+       (v.check_in - 10)::timestamp at time zone 'Europe/Moscow',
+       case when v.status = 'cancelled' then (v.check_in - 2)::timestamp at time zone 'Europe/Moscow' end
+from (values
+    ('anna.sokolova@example.com', '101', date '2025-11-04', date '2025-11-07', 2, 'completed', 'Отдых в городе'),
+    ('boris.lebedev@example.com', '101', date '2025-11-08', date '2025-11-10', 1, 'completed', 'Деловая поездка'),
+    ('vera.orlova@example.com', '102', date '2025-11-05', date '2025-11-08', 1, 'completed', 'Выходные в гостинице'),
+    ('anna.sokolova@example.com', '101', date '2025-11-18', date '2025-11-21', 2, 'completed', 'Поездка на конференцию'),
+    ('gleb.morozov@example.com', '101', date '2025-11-19', date '2025-11-22', 2, 'cancelled', 'Перенос поездки'),
+    ('daria.kim@example.com', '103', date '2025-12-02', date '2025-12-05', 1, 'confirmed', 'Тур выходного дня'),
+    ('zhanna.volkova@example.com', '202', date '2025-11-06', date '2025-11-09', 2, 'completed', 'Отпуск'),
+    ('boris.lebedev@example.com', '201', date '2025-11-12', date '2025-11-14', 1, 'completed', 'Командировка'),
+    ('ilya.semenov@example.com', '103', date '2025-11-13', date '2025-11-16', 2, 'completed', 'Семейный визит'),
+    ('kira.belova@example.com', '202', date '2025-11-25', date '2025-11-28', 3, 'completed', 'Отдых'),
+    ('leonid.fomin@example.com', '301', date '2025-11-07', date '2025-11-11', 4, 'completed', 'Семейная поездка'),
+    ('marina.yudina@example.com', '302', date '2025-11-21', date '2025-11-24', 3, 'completed', 'Визит к родственникам'),
+    ('olga.chernova@example.com', '303', date '2025-12-03', date '2025-12-06', 1, 'confirmed', 'Деловая встреча'),
+    ('zhanna.volkova@example.com', '401', date '2025-12-11', date '2025-12-13', 2, 'confirmed', 'Короткий отдых'),
+    ('egor.pavlov@example.com', '501', date '2025-11-05', date '2025-11-08', 2, 'completed', 'Юбилей'),
+    ('egor.pavlov@example.com', '502', date '2025-11-20', date '2025-11-23', 2, 'completed', 'Отдых после работы'),
+    ('vera.orlova@example.com', '203', date '2025-12-09', date '2025-12-12', 2, 'confirmed', 'Каникулы'),
+    ('nikita.egorov@example.com', '104', date '2025-11-14', date '2025-11-16', 1, 'completed', 'Доступное размещение'),
+    ('gleb.morozov@example.com', '304', date '2025-12-10', date '2025-12-12', 2, 'confirmed', 'Отдых в городе'),
+    ('pavel.sidorov@example.com', '402', date '2025-11-19', date '2025-11-21', 2, 'completed', 'Длительная поездка'),
+    ('ilya.semenov@example.com', '601', date '2025-12-12', date '2025-12-15', 4, 'confirmed', 'Семейный праздник'),
+    ('anna.sokolova@example.com', '202', date '2025-12-20', date '2025-12-23', 2, 'confirmed', 'Зимний отдых'),
+    ('boris.lebedev@example.com', '303', date '2025-12-21', date '2025-12-24', 1, 'confirmed', 'Рабочая поездка'),
+    ('marina.yudina@example.com', '501', date '2025-12-26', date '2025-12-29', 2, 'confirmed', 'Новогодние каникулы'),
+    ('kira.belova@example.com', '301', date '2025-12-27', date '2025-12-31', 4, 'confirmed', 'Семейные каникулы'),
+    ('olga.chernova@example.com', '601', date '2026-01-05', date '2026-01-08', 12, 'confirmed', 'Праздничная поездка группы')
+) as v(email, room_code, check_in, check_out, guest_count, status, purpose)
+join guest as g on g.email = v.email
+join room as r on r.room_code = v.room_code;
+
+COMMIT;
