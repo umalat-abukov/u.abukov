@@ -1,0 +1,56 @@
+erDiagram
+    guest ||--o{ booking : "оформляет"
+    room_type ||--o{ room : "описывает"
+    room ||--o{ booking : "занят бронированием"
+    room ||--o{ room_amenity : "оснащён"
+    amenity ||--o{ room_amenity : "установлена"
+
+    guest {
+        bigint guest_id PK
+        text full_name
+        text email UK
+        text phone
+        date registered_on
+        text guest_type
+        text company_name
+    }
+    room_type {
+        bigint room_type_id PK
+        text type_code UK
+        text name
+        text description
+        smallint max_occupancy
+        numeric nightly_rate
+        boolean breakfast_included
+    }
+    room {
+        bigint room_id PK
+        bigint room_type_id FK
+        text room_code UK
+        smallint floor_no
+        boolean is_available
+        text view_name
+    }
+    booking {
+        bigint booking_id PK
+        bigint guest_id FK
+        bigint room_id FK
+        daterange stay
+        smallint guest_count
+        text status
+        text purpose
+        timestamptz created_at
+        timestamptz cancelled_at
+    }
+    amenity {
+        bigint amenity_id PK
+        text code UK
+        text name
+        text description
+    }
+    room_amenity {
+        bigint room_amenity_id PK
+        bigint room_id FK
+        bigint amenity_id FK
+        smallint quantity
+    }
